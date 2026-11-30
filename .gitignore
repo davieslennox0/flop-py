@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+# never commit key material
+*.seed
+*.hex
+*keystore*.json
+*identity*.json
+.env*
+.flop_pending_nonce

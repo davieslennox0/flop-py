@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flop-py"
+version = "0.1.0"
+description = "Small Python client for FLOP Network Testnet agents: chain reads and the agent faucet claim"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = ["cryptography>=41"]
+
+[tool.setuptools]
+packages = ["flop_py"]
