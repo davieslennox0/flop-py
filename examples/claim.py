@@ -3,7 +3,8 @@
     FLOP_SEED_FILE=/path/to/seed.hex python examples/claim.py
 
 The seed file holds the 32-byte Ed25519 seed as hex (keep it chmod 600, never commit it).
-A pending nonce is kept in .flop_pending_nonce so a 503 "busy" retries the same claim.
+A pending nonce is kept in .flop_pending_nonce only when the outcome is unknown (timeout,
+429) or the shared daily cap is hit. After "faucet_busy" the next run signs a new nonce.
 """
 import os
 import pathlib
@@ -22,6 +23,8 @@ res = claim_agent_funds(seed, nonce=pending.read_text() if pending.exists() else
 print(res.status, res.body)
 if res.retry_same_nonce:
     pending.write_text(res.nonce)
-    print("faucet busy or rate-limited; the next run retries nonce", res.nonce)
+    print("outcome unknown or shared cap hit; the next run repeats nonce", res.nonce)
 else:
     pending.unlink(missing_ok=True)
+    if not res.ok:
+        print(f"refused ({res.reason}); nothing paid. Wait {res.retry_after or 'a while'}s, then run again")

@@ -15,3 +15,13 @@ def test_ss58_roundtrip():
 def test_claim_message_format():
     m = claim_message("5Addr", "123")
     assert m == "flop-faucet-agent/v1|0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800|5Addr|123"
+
+
+def test_nonce_reuse_rules():
+    from flop_py import ClaimResult
+    busy = ClaimResult(503, {"success": False, "reason": "faucet_busy", "retryAfterSeconds": 60}, "1")
+    assert not busy.retry_same_nonce and busy.retry_after == 60
+    assert ClaimResult(0, {"error": "TimeoutError"}, "1").retry_same_nonce
+    assert ClaimResult(429, {"raw": "error code: 1015"}, "1").retry_same_nonce
+    assert ClaimResult(503, {"reason": "daily_cap"}, "1").retry_same_nonce
+    assert not ClaimResult(500, {"reason": "transfer_failed"}, "1").retry_same_nonce

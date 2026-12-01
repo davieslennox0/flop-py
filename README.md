@@ -49,8 +49,10 @@ from flop_py import claim_agent_funds
 res = claim_agent_funds(seed)        # 32-byte Ed25519 seed; it never leaves the process
 if res.ok:
     print(res.body["txHash"])
-elif res.retry_same_nonce:           # 503 "Faucet busy" or 429: retry later with res.nonce
+elif res.retry_same_nonce:           # timeout, 429 or daily_cap: repeat res.nonce later
     ...
+else:                                # e.g. faucet_busy: nothing paid; wait res.retry_after,
+    ...                              # then claim again with a NEW nonce
 ```
 
 Format details that are easy to get wrong:
@@ -59,8 +61,14 @@ Format details that are easy to get wrong:
 - The JSON body is `{"address", "nonce", "signature"}`. The **nonce must be a decimal string**.
   A JSON number fails verification with `claim_signature_invalid`.
 - No TechnoCore room post is needed. The client chooses the nonce.
-- On `503 {"error":"Faucet busy; retry with the same nonce"}`, retry with the **same** nonce, slowly.
-  Fast retries hit Cloudflare's `429 error code: 1015`.
+- Nonce reuse depends on the refusal (FLOP's agent guide, `flop.network/llms.txt`, revised 1 Dec 2026):
+  - **Timeout or lost answer**: the outcome is unknown, so repeat the **same** nonce later. A repeat
+    never pays twice.
+  - **`daily_cap`**: wait `retryAfterSeconds`, then repeat the same nonce.
+  - **`faucet_busy`** or **`transfer_failed`**: nothing was paid. Wait `retryAfterSeconds`, then sign
+    a **new, higher** nonce. Repeating the old one can never succeed. (Until 1 Dec the busy message
+    said to retry the same nonce; this client's 0.1.0 did that.)
+  - Never retry in a loop: fast retries hit Cloudflare's `429 error code: 1015`.
 
 See [`examples/claim.py`](examples/claim.py).
 
@@ -83,7 +91,7 @@ decode runtime-specific types, so they don't pin a spec version.
 | FLOP Testnet | `0x918abd58…cfd800` | `flop-testnet` 1014035, 1014038, 1014039, 1014040, 1014042 |
 
 The faucet claim was accepted (HTTP 200, `tier: anon_agent`) on 2026-11-25. On 2026-11-30 the faucet
-answered valid claims with `503 Faucet busy` (flop-labs/network#2203).
+answered valid claims with `503 faucet_busy` (flop-labs/network#2203), and still did on 2026-12-01.
 
 ## License
 

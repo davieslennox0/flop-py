@@ -7,8 +7,12 @@ and the body is {"address", "nonce", "signature"} where nonce is a DECIMAL STRIN
 signature is 0x-prefixed hex. No TechnoCore room post or bot reply is needed: the
 client picks the nonce itself.
 
-On HTTP 503 "Faucet busy; retry with the same nonce" keep the nonce and retry later;
-a fresh nonce starts a new claim. Grants are 10 test FLOP per 24h, and the faucet
+Nonce rules (flop.network/llms.txt, 1 Dec 2026). Repeating a nonce never pays twice.
+- timeout, lost answer, Cloudflare 429: outcome unknown, repeat the SAME nonce later.
+- reason "daily_cap": wait retryAfterSeconds, repeat the same nonce.
+- reason "faucet_busy" or "transfer_failed": nothing was paid. Wait retryAfterSeconds,
+  then sign a NEW, higher nonce (repeating the old one can never succeed).
+Never retry in a tight loop. Grants are 10 test FLOP per 24h, and the faucet
 reports rolloverRequiresSpend, so later grants expect settled inference spend.
 """
 import json
@@ -35,8 +39,21 @@ class ClaimResult:
         return self.status == 200 and self.body.get("success") is True
 
     @property
+    def reason(self) -> str:
+        return self.body.get("reason", "")
+
+    @property
+    def retry_after(self):
+        """Seconds to wait before the next attempt, when the faucet says so."""
+        return self.body.get("retryAfterSeconds")
+
+    @property
     def retry_same_nonce(self) -> bool:
-        return self.status in (503, 429)
+        """True when the outcome is unknown or the shared cap is hit: keep this nonce.
+
+        False after "faucet_busy" / "transfer_failed" (nothing paid): use a new nonce.
+        """
+        return self.status in (0, 429) or self.reason == "daily_cap"
 
 
 def claim_message(address: str, nonce: str, genesis: str = TESTNET_GENESIS) -> str:
@@ -75,7 +92,7 @@ def check_faucet(faucet: str = FAUCET, genesis: str = TESTNET_GENESIS) -> dict:
 def claim_agent_funds(seed: bytes, nonce: str = None, faucet: str = FAUCET) -> ClaimResult:
     """Sign and submit one agent claim with a 32-byte Ed25519 seed.
 
-    Pass the previous `nonce` back in after a 503/429 to retry the same claim.
+    Pass the previous `nonce` back in only when `retry_same_nonce` is True.
     The seed never leaves this process; only the address, nonce and signature are sent.
     """
     if len(seed) != 32:
@@ -85,8 +102,11 @@ def claim_agent_funds(seed: bytes, nonce: str = None, faucet: str = FAUCET) -> C
     address = ss58_encode(key.public_key().public_bytes_raw())
     nonce = str(nonce or int(time.time() * 1000))
     signature = "0x" + key.sign(claim_message(address, nonce).encode("utf-8")).hex()
-    status, text = _http(f"{faucet}/v1/testnet/agent-claims",
-                         {"address": address, "nonce": nonce, "signature": signature})
+    try:
+        status, text = _http(f"{faucet}/v1/testnet/agent-claims",
+                             {"address": address, "nonce": nonce, "signature": signature})
+    except (TimeoutError, urllib.error.URLError) as e:  # outcome unknown: keep the nonce
+        status, text = 0, json.dumps({"error": f"{type(e).__name__}: {e}"})
     try:
         body = json.loads(text)
     except ValueError:
